@@ -47,10 +47,10 @@ namespace {
 
     int main(int argc, char** argv) {
         try {
-            const int puerto    = (argc > 1) ? std::atoi(argv[1]) : 5000;
+            const int puerto    = (argc > 1) ? std::atoi(argv[1]) : 5050;
             const int num_nodos = (argc > 2) ? std::atoi(argv[2]) : 3;
             const int rondas    = (argc > 3) ? std::atoi(argv[3]) : 10;
-            const int num_capas = (argc > 4) ? std::atoi(argv[4]) : 3;
+            const int num_capas = (argc > 4) ? std::atoi(argv[4]) : 5;
 
             if (num_nodos <= 0 || rondas <= 0 || num_capas <= 0)
                 throw std::runtime_error("parametros invalidos");
@@ -61,11 +61,11 @@ namespace {
             std::vector<red::socket_t> nodos(num_nodos, red::SOCKET_INVALIDO);
             int conectados = 0;
             while (conectados < num_nodos) {
-                red::socket_t s = aceptar_con_timeout(listen_sock, 30);
+                red::socket_t s = aceptar_con_timeout(listen_sock, 300);
                 if (s == red::SOCKET_INVALIDO)
                     throw std::runtime_error("timeout esperando nodos");
 
-                red::configurar_timeout(s, 30);
+                red::configurar_timeout(s, 300);
                 red::Hello h = red::recibir_hello(s);
                 if (h.num_nodos != num_nodos || h.node_id >= num_nodos) {
                     std::cerr << "[servidor] hello invalido" << std::endl;

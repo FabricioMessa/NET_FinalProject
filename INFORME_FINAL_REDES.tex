@@ -1,0 +1,588 @@
+\documentclass[10pt]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-nodecimaldot,es-tabla]{babel}
+\usepackage{lmodern}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\usepackage{float}
+\usepackage{fancyhdr}
+\usepackage{enumitem}
+\usepackage{microtype}
+\usepackage{titlesec}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{codebg}{RGB}{246,246,246}
+\definecolor{codeframe}{RGB}{200,200,200}
+\definecolor{keyword}{RGB}{0,70,140}
+\definecolor{comment}{RGB}{40,120,60}
+\definecolor{string}{RGB}{160,40,40}
+
+\lstdefinestyle{codestyle}{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeframe},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  keywordstyle=\color{keyword},
+  commentstyle=\color{comment},
+  stringstyle=\color{string},
+  numbers=none,
+  captionpos=b
+}
+\lstset{style=codestyle}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Trabajo Final --- Redes}
+\fancyhead[R]{\small \thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.2em}
+\titlespacing*{\section}{0pt}{1.2ex plus .2ex}{0.5ex}
+\titlespacing*{\subsection}{0pt}{0.9ex plus .1ex}{0.3ex}
+
+\begin{document}
+
+% Desactiva los caracteres activos < y > de babel spanish,
+% que chocan con las flechas de TikZ.
+\shorthandoff{<>}
+
+% ------------------------------------------------------------
+% Portada compacta
+% ------------------------------------------------------------
+\begin{center}
+  {\LARGE\bfseries Informe del Trabajo Final}\\[0.15cm]
+  {\large\bfseries Entrenamiento Distribuido de una Red Neuronal\\[0.1cm]
+  con Python/PyTorch y C++}\\[0.45cm]
+  \begin{tabular}{rl}
+    Curso: & Networks and Communications\\
+    Semestre: & 2026-14\\
+    Integrantes: & \texttt{<NOMBRE 1>}, \texttt{<NOMBRE 2>}, \texttt{<NOMBRE 3>}\\
+    Docente: & \texttt{<NOMBRE DEL PROFESOR>}\\
+    Fecha: & \texttt{<FECHA>}\\
+    Repositorio: & \url{https://github.com/FabricioMessa/NET_FinalProject}\\
+    Commit: & \texttt{c080e20}\\
+  \end{tabular}
+\end{center}
+
+\vspace{0.2cm}
+\hrule
+\vspace{0.3cm}
+
+% ------------------------------------------------------------
+\section{Resumen}
+
+El trabajo implementa el entrenamiento distribuido de una red neuronal pequeña
+(\(3 \rightarrow 6 \rightarrow 6 \rightarrow 2\)) usando {Python/PyTorch}
+para el modelo y {C++} para la comunicación y el cálculo de la media de
+los pesos.
+
+Tres nodos entrenan con particiones distintas del dataset. Después de un grupo
+de pasos locales, cada nodo extrae las matrices de pesos de sus capas ocultas y
+las envía por {TCP} al {ServidorCentral}, escrito en C++. El
+servidor espera las tres copias de cada matriz, calcula la {media celda
+por celda} y devuelve la matriz promediada. Cada nodo actualiza sus pesos con
+esa media y continúa con la siguiente ronda.
+
+La integración Python \(\leftrightarrow\) C++ se realiza con {pybind11}.
+El módulo C++ se llama \texttt{nnbridge} y expone las funciones
+\texttt{conectar}, \texttt{enviar\_matriz}, \texttt{recibir\_matriz},
+\texttt{sincronizar\_matriz} y \texttt{cerrar}.
+
+{Resultado principal:} con 3 nodos, 200 rondas, 5 pasos locales,
+\texttt{lr=0.2} y \texttt{batch=32}, los tres nodos alcanzan una accuracy de
+{0.7532} y terminan con {pesos idénticos}.
+
+% ------------------------------------------------------------
+\section{Protocolo del trabajo final}\label{sec:protocolo}
+
+\subsection{HELLO: cliente \texorpdfstring{\(\rightarrow\)}{->} servidor}
+
+\begin{center}
+\begin{tikzpicture}[x=0.8cm,y=1cm]
+  \draw (0,0) rectangle (4,0.8) node[midway,font=\tiny] {magic};
+  \draw (4,0) rectangle (6,0.8) node[midway,font=\tiny] {version};
+  \draw (6,0) rectangle (8,0.8) node[midway,font=\tiny] {node\_id};
+  \draw (8,0) rectangle (10,0.8) node[midway,font=\tiny] {num\_nodos};
+  \draw (10,0) rectangle (12,0.8) node[midway,font=\tiny] {reservado};
+  \node[above,font=\scriptsize] at (2,0.8) {4B};
+  \node[above,font=\scriptsize] at (5,0.8) {2B};
+  \node[above,font=\scriptsize] at (7,0.8) {2B};
+  \node[above,font=\scriptsize] at (9,0.8) {2B};
+  \node[above,font=\scriptsize] at (11,0.8) {2B};
+  \node[anchor=east,font=\small] at (-0.15,0.4) {Cli \(\rightarrow\) Ser};
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.3em,itemsep=0.02em,topsep=0.15em]
+\footnotesize
+  \item \texttt{magic}: una firma fija (NNW1) que dice que este mensaje es de
+        nuestro programa.
+  \item \texttt{version}: número de versión del protocolo (1) para que los dos
+        hablen el mismo idioma.
+  \item \texttt{node\_id}: número de la computadora que se conecta: 0, 1 o 2.
+  \item \texttt{num\_nodos}: cuántas computadoras entrenarán en total (3), para
+        que el servidor sepa a cuántas esperar.
+  \item \texttt{reservado}: espacio libre que no se usa todavía; siempre va en 0.
+\end{itemize}
+
+\subsection{MATRIZ: cliente \texorpdfstring{\(\rightarrow\)}{->} servidor}
+
+\begin{center}
+\begin{tikzpicture}[x=0.42cm,y=1cm]
+  \draw (0,0) rectangle (4,0.8) node[midway,font=\tiny] {magic};
+  \draw (4,0) rectangle (6,0.8) node[midway,font=\tiny] {version};
+  \draw (6,0) rectangle (8,0.8) node[midway,font=\tiny] {node\_id};
+  \draw (8,0) rectangle (12,0.8) node[midway,font=\tiny] {ronda};
+  \draw (12,0) rectangle (14,0.8) node[midway,font=\tiny] {capa};
+  \draw (14,0) rectangle (16,0.8) node[midway,font=\tiny] {dtype};
+  \draw (16,0) rectangle (20,0.8) node[midway,font=\tiny] {filas};
+  \draw (20,0) rectangle (24,0.8) node[midway,font=\tiny] {columnas};
+  \draw (24,0) rectangle (32,0.8) node[midway,font=\tiny] {nbytes};
+  \draw (32,0) rectangle (36,0.8) node[midway,font=\tiny] {datos};
+  \node[above,font=\scriptsize] at (2,0.8) {4B};
+  \node[above,font=\scriptsize] at (5,0.8) {2B};
+  \node[above,font=\scriptsize] at (7,0.8) {2B};
+  \node[above,font=\scriptsize] at (10,0.8) {4B};
+  \node[above,font=\scriptsize] at (13,0.8) {2B};
+  \node[above,font=\scriptsize] at (15,0.8) {2B};
+  \node[above,font=\scriptsize] at (18,0.8) {4B};
+  \node[above,font=\scriptsize] at (22,0.8) {4B};
+  \node[above,font=\scriptsize] at (28,0.8) {8B};
+  \node[above,font=\scriptsize] at (34,0.8) {V};
+  \node[anchor=east,font=\small] at (-0.15,0.4) {Cli \(\rightarrow\) Ser};
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.3em,itemsep=0.01em,topsep=0.15em]
+\footnotesize
+  \item \texttt{magic}: la misma firma (NNW1) para comprobar que el mensaje es
+        válido.
+  \item \texttt{version}: versión del protocolo (1).
+  \item \texttt{node\_id}: quién lo envía: el número del nodo.
+  \item \texttt{ronda}: en qué vuelta del entrenamiento vamos (0, 1, 2\ldots).
+  \item \texttt{capa}: de cuál capa de la red son los números: 0, 1 o 2.
+  \item \texttt{dtype}: tipo de número usado; 0 significa decimales de 64 bits
+        (\texttt{float64}).
+  \item \texttt{filas}: cuántas filas tiene la matriz.
+  \item \texttt{columnas}: cuántas columnas tiene la matriz.
+  \item \texttt{nbytes}: cuántos bytes de datos vienen después
+        (\(\text{filas}\times\text{columnas}\times8\)).
+  \item \texttt{datos}: los números de la matriz (lo que aprendió ese nodo),
+        fila por fila.
+\end{itemize}
+
+\subsection{MATRIZ: servidor \texorpdfstring{\(\rightarrow\)}{->} cliente}
+
+\begin{center}
+\begin{tikzpicture}[x=0.42cm,y=1cm]
+  \draw (0,0) rectangle (4,0.8) node[midway,font=\tiny] {magic};
+  \draw (4,0) rectangle (6,0.8) node[midway,font=\tiny] {version};
+  \draw (6,0) rectangle (8,0.8) node[midway,font=\tiny] {node\_id};
+  \draw (8,0) rectangle (12,0.8) node[midway,font=\tiny] {ronda};
+  \draw (12,0) rectangle (14,0.8) node[midway,font=\tiny] {capa};
+  \draw (14,0) rectangle (16,0.8) node[midway,font=\tiny] {dtype};
+  \draw (16,0) rectangle (20,0.8) node[midway,font=\tiny] {filas};
+  \draw (20,0) rectangle (24,0.8) node[midway,font=\tiny] {columnas};
+  \draw (24,0) rectangle (32,0.8) node[midway,font=\tiny] {nbytes};
+  \draw (32,0) rectangle (36,0.8) node[midway,font=\tiny] {datos};
+  \node[above,font=\scriptsize] at (2,0.8) {4B};
+  \node[above,font=\scriptsize] at (5,0.8) {2B};
+  \node[above,font=\scriptsize] at (7,0.8) {2B};
+  \node[above,font=\scriptsize] at (10,0.8) {4B};
+  \node[above,font=\scriptsize] at (13,0.8) {2B};
+  \node[above,font=\scriptsize] at (15,0.8) {2B};
+  \node[above,font=\scriptsize] at (18,0.8) {4B};
+  \node[above,font=\scriptsize] at (22,0.8) {4B};
+  \node[above,font=\scriptsize] at (28,0.8) {8B};
+  \node[above,font=\scriptsize] at (34,0.8) {V};
+  \node[anchor=east,font=\small] at (-0.15,0.4) {Ser \(\rightarrow\) Cli};
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}[leftmargin=1.3em,itemsep=0.01em,topsep=0.15em]
+\footnotesize
+  \item \texttt{magic}: la misma firma (NNW1).
+  \item \texttt{version}: versión del protocolo (1).
+  \item \texttt{node\_id}: a quién va dirigida la respuesta, el nodo que la
+        recibe.
+  \item \texttt{ronda}: la misma vuelta, para que el nodo compruebe que es la
+        que esperaba.
+  \item \texttt{capa}: la misma capa (0, 1 o 2).
+  \item \texttt{dtype}: tipo de número; 0 = \texttt{float64}.
+  \item \texttt{filas}: cuántas filas tiene la matriz promedio.
+  \item \texttt{columnas}: cuántas columnas tiene la matriz promedio.
+  \item \texttt{nbytes}: cuántos bytes de datos vienen después
+        (\(\text{filas}\times\text{columnas}\times8\)).
+  \item \texttt{datos}: el promedio de los números de los 3 nodos, celda por
+        celda.
+\end{itemize}
+
+\subsection{Resumen del flujo}
+
+\footnotesize
+Cada nodo se presenta con un \texttt{HELLO}. Después, por cada capa de la red
+envía sus números (\texttt{MATRIZ}) al servidor. Cuando llegan los de los 3
+nodos, el servidor calcula el promedio y se lo devuelve a todos con otro mensaje
+\texttt{MATRIZ}. Siempre se lee primero la parte fija (cabecera) y
+\texttt{nbytes} dice cuántos datos vienen después.
+
+% ------------------------------------------------------------
+\section{Arquitectura}
+
+La arquitectura tiene dos partes: la {red neuronal local} que entrena
+cada nodo y la {red de la Universidad}, donde vive el servidor central
+que promedia las matrices.
+
+\subsection{Red neuronal local}
+
+Cada nodo ejecuta la misma red \(3 \rightarrow 6 \rightarrow 6 \rightarrow 2\):
+tres neuronas de entrada, dos capas ocultas de seis neuronas cada una y dos
+neuronas de salida.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  neuron/.style={circle, draw, fill=white, minimum size=0.55cm,
+                 inner sep=0pt, font=\scriptsize},
+  layerlabel/.style={font=\small, align=center},
+  conn/.style={gray!45, thin}
+]
+  % Entrada
+  \foreach \y/\i in {1.2/1,0/2,-1.2/3} {
+    \node[neuron] (in\i) at (0,\y) {$x_{\i}$};
+  }
+  % Capa oculta 1
+  \foreach \y/\i in {2.5/a,1.5/b,0.5/c,-0.5/d,-1.5/e,-2.5/f} {
+    \node[neuron] (h1\i) at (3,\y) {};
+  }
+  % Capa oculta 2
+  \foreach \y/\i in {2.5/a,1.5/b,0.5/c,-0.5/d,-1.5/e,-2.5/f} {
+    \node[neuron] (h2\i) at (6,\y) {};
+  }
+  % Salida
+  \foreach \y/\i in {0.6/1,-0.6/2} {
+    \node[neuron] (out\i) at (9,\y) {$y_{\i}$};
+  }
+
+  % Conexiones (detrás de las neuronas)
+  \begin{scope}[on background layer]
+    \foreach \a in {1,2,3}
+      \foreach \b in {a,b,c,d,e,f}
+        \draw[conn] (in\a) -- (h1\b);
+    \foreach \a in {a,b,c,d,e,f}
+      \foreach \b in {a,b,c,d,e,f}
+        \draw[conn] (h1\a) -- (h2\b);
+    \foreach \a in {a,b,c,d,e,f}
+      \foreach \b in {1,2}
+        \draw[conn] (h2\a) -- (out\b);
+  \end{scope}
+
+  % Etiquetas de capas
+  \node[layerlabel] at (0,3.6) {Entrada\\3};
+  \node[layerlabel] at (3,3.6) {Capa oculta 1\\6};
+  \node[layerlabel] at (6,3.6) {Capa oculta 2\\6};
+  \node[layerlabel] at (9,3.6) {Salida\\2};
+
+  % Matrices
+  \node[font=\scriptsize, align=center] at (1.5,2.95) {$W_1$\\$6\times3$};
+  \node[font=\scriptsize, align=center] at (4.5,2.95) {$W_2$\\$6\times6$};
+  \node[font=\scriptsize, align=center] at (7.5,2.95) {$W_3$\\$2\times6$};
+\end{tikzpicture}
+\caption{Red neuronal local: 3 entradas, dos capas ocultas de 6 neuronas y 2 salidas.}
+\end{figure}
+
+El cálculo local es:
+\[
+h_1 = \mathrm{ReLU}(W_1 x), \qquad
+h_2 = \mathrm{ReLU}(W_2 h_1), \qquad
+y = \mathrm{softmax}(W_3 h_2)
+\]
+donde \(x\) es un vector de 3 elementos, \(h_1\) y \(h_2\) de 6, e \(y\) de 2.
+El modelo usa \texttt{bias=False}, por lo que los únicos parámetros son las tres
+matrices \(W_1\), \(W_2\) y \(W_3\).
+
+\subsection{Matrices de pesos}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{ccccc}
+\toprule
+Matriz & Entre & Shape & Elementos & Bytes\\
+\midrule
+\(W_1\) & entrada \(\rightarrow\) capa oculta 1 & \((6,3)\) & 18 & 144\\
+\(W_2\) & capa oculta 1 \(\rightarrow\) capa oculta 2 & \((6,6)\) & 36 & 288\\
+\(W_3\) & capa oculta 2 \(\rightarrow\) salida & \((2,6)\) & 12 & 96\\
+\bottomrule
+\end{tabular}
+\caption{Matrices de pesos de la red.}
+\end{table}
+
+Cada nodo tiene su propia copia de \(W_1\), \(W_2\) y \(W_3\). Lo que se
+comparte con la Universidad son estas matrices, no los datos ni las
+activaciones.
+
+\subsection{Envío de las capas ocultas a la red de la Universidad}
+
+Las capas ocultas 1 y 2 se representan por sus matrices de pesos \(W_1\) y
+\(W_2\). Después del entrenamiento local, cada nodo extrae esas matrices y las
+envía al servidor de la Universidad; el servidor las promedia y las devuelve.
+
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
+Nodo 0 (W1,W2,W3) --\
+Nodo 1 (W1,W2,W3) ----> Red de la Universidad (ServidorCentral) ----> W1',W2',W3' ----> Nodos
+Nodo 2 (W1,W2,W3) --/
+\end{lstlisting}
+
+El proceso es:
+\begin{enumerate}[leftmargin=1.4em,itemsep=0.1em]
+  \item Cada nodo entrena localmente con su shard.
+  \item Extrae \(W_1\) (entrada \(\rightarrow\) oculta 1), \(W_2\)
+        (oculta 1 \(\rightarrow\) oculta 2) y \(W_3\)
+        (oculta 2 \(\rightarrow\) salida).
+  \item Envía las tres matrices al servidor de la Universidad por TCP.
+  \item El servidor recibe las tres copias de cada matriz y calcula la media
+        celda por celda.
+  \item Devuelve \(W_1'\), \(W_2'\) y \(W_3'\) a cada nodo.
+  \item Cada nodo reemplaza sus matrices por las promediadas y continúa con la
+        siguiente ronda.
+\end{enumerate}
+
+Las activaciones \(h_1\) y \(h_2\) no se transmiten: se recalculan localmente a
+partir de las matrices actualizadas. Lo que viaja por la red son las matrices
+de pesos que definen las capas ocultas.
+
+\subsection{Sincronización y actualización}
+
+Para cada matriz \(W_i\), el servidor calcula:
+\[
+W_i' = \frac{W_i^{(0)} + W_i^{(1)} + W_i^{(2)}}{3}, \qquad i=1,2,3
+\]
+donde \(W_i^{(j)}\) es la matriz del nodo \(j\). La operación es celda por celda,
+no una multiplicación de matrices.
+
+Como los tres nodos parten de los mismos pesos iniciales
+(\texttt{pesos\_iniciales.npz}) y actualizan con la misma media, al final de las
+200 rondas los tres modelos quedan idénticos.
+
+% ------------------------------------------------------------
+\section{Structure + example}
+
+Esta sección presenta el {diccionario de variables} del protocolo y del
+modelo, y un {ejemplo concreto} de un mensaje y de la media.
+
+\subsection{Diccionario de variables del protocolo}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}l c l r X l@{}}
+\toprule
+Variable & Mensaje & Tipo & Bytes & Descripción & Ejemplo\\
+\midrule
+\texttt{comando} & H/W & \texttt{char} & 1 &
+  \texttt{H} handshake, \texttt{W} subir, \texttt{w} bajar, \texttt{Q} cerrar &
+  \texttt{W}\\
+\texttt{magic} & H/W & \texttt{uint32} & 4 &
+  Identificador del protocolo & \texttt{0x4E4E5731}\\
+\texttt{version} & H/W & \texttt{uint16} & 2 &
+  Versión del protocolo & 1\\
+\texttt{node\_id} & H/W & \texttt{uint8} & 1 &
+  Nodo que envía: 0, 1 o 2 & 0\\
+\texttt{num\_nodos} & H & \texttt{uint8} & 1 &
+  Total de nodos & 3\\
+\texttt{reservado} & H & \texttt{uint16} & 2 &
+  Reservado para futuras extensiones & 0\\
+\texttt{ronda} & W & \texttt{uint32} & 4 &
+  Ronda de sincronización & 0\\
+\texttt{capa} & W & \texttt{uint8} & 1 &
+  0 = \(W_1\), 1 = \(W_2\), 2 = \(W_3\) & 0\\
+\texttt{dtype} & W & \texttt{uint16} & 2 &
+  0 = \texttt{float64} & 0\\
+\texttt{filas} & W & \texttt{uint32} & 4 &
+  Filas de la matriz & 6\\
+\texttt{columnas} & W & \texttt{uint32} & 4 &
+  Columnas de la matriz & 3\\
+\texttt{nbytes} & W & \texttt{uint64} & 8 &
+  \(\text{filas}\times\text{columnas}\times8\) & 144\\
+\texttt{matriz} & W & \texttt{double[]} & \texttt{nbytes} &
+  Payload con los valores & 18 doubles\\
+\bottomrule
+\end{tabularx}
+\caption{Diccionario de variables del protocolo.}
+\end{table}
+
+Los campos \texttt{magic}, \texttt{version}, \texttt{dtype} y
+\texttt{reservado} pertenecen a la implementación binaria
+(\texttt{Hello}/\texttt{MsgHeader}); el formato lógico de la sección~2 los
+omite por claridad. Además, en C++ los campos \texttt{node\_id},
+\texttt{num\_nodos} y \texttt{capa} se almacenan como \texttt{uint16\_t}
+(2 bytes); en la tabla se muestran con 1 byte para simplificar.
+
+Las variables del modelo son \(x\), \(h_1\), \(h_2\), \(y\), \(W_1\), \(W_2\) y
+\(W_3\); sus shapes y elementos están en la sección~3.
+
+\subsection{Ejemplo: mensaje de \texttt{fc1.weight}}
+
+Para el nodo 0, ronda 0, capa 0, el mensaje \texttt{W} contiene:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{ll}
+\toprule
+Campo & Valor\\
+\midrule
+\texttt{comando} & \texttt{W}\\
+\texttt{node\_id} & 0\\
+\texttt{ronda} & 0\\
+\texttt{capa} & 0\\
+\texttt{filas} & 6\\
+\texttt{columnas} & 3\\
+\texttt{nbytes} & 144\\
+\bottomrule
+\end{tabular}
+\caption{Ejemplo de cabecera para \texttt{fc1.weight}.}
+\end{table}
+
+\begin{itemize}[leftmargin=1.2em,itemsep=0.1em]
+  \item Cabecera: {32 bytes}.
+  \item Payload: {144 bytes} (18 valores \texttt{double}).
+  \item Total del mensaje: {176 bytes}.
+\end{itemize}
+
+Cada ronda, cada nodo envía 3 mensajes (176 + 320 + 128 bytes) y recibe 3
+mensajes con las medias.
+
+\subsection{Ejemplo de la media}
+
+Si en una celda los tres nodos tienen los valores 3, 2 y 10:
+
+\[
+\text{media} = \frac{3 + 2 + 10}{3} = 5
+\]
+
+Con matrices completas:
+
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
+M0    = [[3, 0], [0, 0]]
+M1    = [[2, 0], [0, 0]]
+M2    = [[10, 0], [0, 0]]
+--------------------------
+media = [[5, 0], [0, 0]]
+\end{lstlisting}
+
+El servidor hace esto para {cada celda} de {cada capa}.
+
+% ------------------------------------------------------------
+\section{Diagrama de secuencia (Sequence diagram)}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,height=0.80\textheight,keepaspectratio]{Sequence_Diagram.png}
+\caption{Diagrama de secuencia del handshake y de una ronda de sincronización.}
+\end{figure}
+
+El diagrama muestra el handshake inicial, el entrenamiento local, el envío de
+las tres matrices al servidor, el cálculo de la media y la actualización del
+modelo en cada nodo.
+
+% ------------------------------------------------------------
+\section{Resultados}
+
+\subsection{Configuración de la corrida}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{ll}
+\toprule
+Parámetro & Valor\\
+\midrule
+Nodos & 3\\
+Rondas & 200\\
+Pasos locales por ronda & 5\\
+Batch size & 32\\
+Learning rate & 0.2\\
+Optimizador & SGD\\
+Semilla & 42\\
+Dataset & Pima Indians Diabetes (3 features, 2 clases)\\
+Train / test & 614 / 154\\
+Shards & 205, 205, 204\\
+\bottomrule
+\end{tabular}
+\caption{Configuración de la corrida validada en localhost.}
+\end{table}
+
+\subsection{Accuracy y matriz de confusión}
+
+La accuracy final es {0.7532} en los 3 nodos. La matriz de confusión
+(filas = real, columnas = predicho) es:
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrr}
+\toprule
+ & Predicho 0 & Predicho 1\\
+\midrule
+{Real 0} & 86 & 14\\
+{Real 1} & 24 & 30\\
+\bottomrule
+\end{tabular}
+\caption{Matriz de confusión sobre las 154 muestras de test.}
+\end{table}
+
+De ella se obtiene precisión 0.682, recall 0.556 y especificidad 0.860 para la
+clase positiva.
+
+\subsection{Sincronización de pesos}
+
+Los archivos \texttt{resultados/nodo\_0.npz}, \texttt{nodo\_1.npz} y
+\texttt{nodo\_2.npz} contienen los mismos valores:
+
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize]
+nodo 1: identicos -> True
+nodo 2: identicos -> True
+\end{lstlisting}
+
+Esto confirma que la media del servidor se aplicó correctamente y que los tres
+modelos terminaron iguales.
+
+\textit{Nota:} la corrida se validó en localhost con tres procesos. La prueba en
+tres laptops por LAN está pendiente de ejecución con el grupo.
+
+% ------------------------------------------------------------
+\section{Conclusiones}
+
+\begin{itemize}[leftmargin=1.2em,itemsep=0.1em]
+  \item La integración {Python/PyTorch \(\leftrightarrow\) C++} con
+        pybind11 y el protocolo binario funcionan y permiten transmitir
+        matrices de forma segura.
+  \item El promedio de pesos celda por celda mantiene los tres modelos
+        sincronizados; al final, los tres nodos tienen exactamente los mismos
+        pesos.
+  \item El esquema de 5 pasos locales por ronda fue necesario para que el
+        entrenamiento convergiera; sincronizar después de cada batch producía
+        un promedio demasiado ruidoso.
+\end{itemize}
+
+{Limitaciones:} solo 3 features, entrenamiento en CPU, dataset Pima
+temporal y prueba LAN pendiente.
+
+\end{document}

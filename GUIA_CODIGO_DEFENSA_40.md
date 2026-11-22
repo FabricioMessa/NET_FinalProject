@@ -8,6 +8,14 @@
 > Los números de línea corresponden a la versión actual del código. Si editas un archivo y las
 > líneas se mueven, busca por el nombre de la función o por el fragmento de código indicado.
 
+> **Actualización 2026 (consigna final):** la configuración vigente es
+> `8 → 777 → 333 → 100 → 50 → 1`, 5 matrices sin bias, ReLU, batch = 1, 1 época,
+> split manual 90/10 con 3 shards iguales y evaluación separada en un solo nodo.
+> Las secciones que describen la arquitectura, los datos y la ejecución anterior
+> (`3 → 6 → 6 → 2`, 3 matrices, 200 rondas, 5 pasos locales) quedan como referencia
+> histórica. Para la versión vigente usa `AGENTS.md`, `scripts/dividir_datos.py` y
+> `evaluar.py`.
+
 ---
 
 ## Índice
@@ -39,26 +47,27 @@
 
 ## 1. Resumen ejecutivo
 
-El proyecto entrena una red neuronal pequeña de forma **distribuida** entre 3 nodos:
+El proyecto entrena una red neuronal de forma **distribuida** entre 3 nodos:
 
 - Cada nodo es un proceso Python que usa **PyTorch**.
-- La red es `3 → 6 → 6 → 2`, con ReLU en las capas ocultas y sin bias.
-- Cada nodo entrena con una **partición (shard)** distinta del dataset.
-- Después de varios pasos locales, cada nodo extrae sus **3 matrices de pesos**:
-  - `fc1.weight`: `(6, 3)`
-  - `fc2.weight`: `(6, 6)`
-  - `fc3.weight`: `(2, 6)`
+- La red vigente es `8 → 777 → 333 → 100 → 50 → 1`, con ReLU en las capas ocultas,
+  sigmoide/BCE en la salida y sin bias.
+- Cada nodo entrena con una **partición (shard)** distinta, de exactamente el mismo tamaño.
+- Después de **cada muestra** (batch = 1), cada nodo extrae sus **5 matrices de pesos**:
+  - `w0`: `(777, 8)`
+  - `w1`: `(333, 777)`
+  - `w2`: `(100, 333)`
+  - `w3`: `(50, 100)`
+  - `w4`: `(1, 50)`
 - Las matrices viajan por **TCP** desde C++ (`nnbridge`) hasta un **servidor central** en C++.
-- El servidor espera las 3 matrices de cada capa, calcula la **media celda por celda** y las devuelve.
-- Cada nodo actualiza sus pesos con la media y continúa con la siguiente ronda.
-- Al final, los 3 nodos tienen exactamente los mismos pesos y la misma accuracy.
+- El servidor espera las 5 matrices de cada capa, calcula la **media celda por celda** y las devuelve.
+- Cada nodo actualiza sus pesos con la media y continúa con la siguiente muestra.
+- Al final, los 3 nodos tienen exactamente los mismos pesos. La evaluación se hace aparte,
+  en un solo nodo, con Loss, Accuracy, Precision, Recall y F1.
 
-Resultado de la corrida local validada:
-
-- 3 nodos, 200 rondas, 5 pasos locales, `lr=0.2`, `batch=32`.
-- Accuracy: **0.7532**.
-- Matriz de confusión: `[[86, 14], [24, 30]]`.
-- Pesos finales idénticos en los 3 nodos.
+La corrida histórica de la versión anterior (`3 → 6 → 6 → 2`, 3 matrices, 200 rondas,
+5 pasos locales, `batch=32`, accuracy 0.7532) se conserva solo como referencia. La
+configuración vigente es la de esta sección y la de `AGENTS.md`.
 
 La parte de **C/C++** es la comunicación y la media. La parte de **Python** es la red, el
 entrenamiento y la extracción/actualización de matrices. La unión se hace con **pybind11**.
@@ -73,40 +82,59 @@ FinalProject/
 ├── requirements.txt                # pybind11, numpy y torch con versiones
 ├── .gitignore
 ├── data/
-│   └── pima.csv                    # Dataset de prueba (768 filas × 9 columnas)
-├── pesos_iniciales.npz             # Pesos iniciales compartidos (w0, w1, w2)
+│   ├── pima.csv                    # Dataset de prueba (no es el default final)
+│   ├── shards/                     # nodo_0.csv, nodo_1.csv, nodo_2.csv (generados)
+│   ├── test.csv                    # 10% de test (generado)
+│   ├── split_info.json             # Conteos y rondas_por_epoca (generado)
+│   └── normalizacion.npz           # mu/sigma compartidos (generado)
+├── pesos_iniciales.npz             # Pesos iniciales compartidos (w0..wN)
 ├── resultados/
 │   ├── nodo_0.npz
 │   ├── nodo_1.npz
-│   └── nodo_2.npz                 # Pesos finales de cada nodo
+│   ├── nodo_2.npz                 # Pesos finales de cada nodo
+│   ├── arquitectura.json           # entradas/ocultas/salidas
+│   └── metricas.json               # métricas de evaluación
 ├── cpp/
 │   ├── socket_utils.hpp            # Sockets portables POSIX/Winsock
 │   ├── protocol.hpp                # Cabeceras binarias y envío/recepción
 │   ├── bridge.cpp                  # Módulo Python "nnbridge" hecho en C++
 │   └── servidor_central.cpp        # Servidor central: media de matrices
 ├── scripts/
-│   └── build.sh                    # Configura y compila con CMake
-├── model.py                        # Red 3→6→6→2 y funciones de matrices
-├── data.py                         # Carga, normalización, split y shards
+│   ├── build.sh                    # Configura y compila con CMake
+│   └── dividir_datos.py            # Split 90/10 + 3 shards iguales
+├── model.py                        # Red configurable (default 9→777→333→100→50→1)
+├── data.py                         # Carga, split, normalización y shards
 ├── entrenar_nodo.py                # Loop de entrenamiento distribuido
 ├── generar_init.py                 # Genera pesos_iniciales.npz
+├── evaluar.py                      # Métricas en un solo nodo
 ├── test_step1.py                   # Prueba pybind11 / eco_matriz
 ├── test_step2_cliente.py           # Prueba del protocolo con sockets "crudos"
 ├── test_step3_bridge.py            # Prueba del bridge contra el servidor
-└── test_step4_model.py             # Prueba de extracción/actualización y media
+├── test_step4_model.py             # Prueba del modelo, matrices y NPZ dinámico
+├── test_datos.py                   # Prueba del split y la normalización
+└── test_metricas.py                # Prueba de Accuracy/Precision/Recall/F1
 ```
 
 ### Quién llama a quién
 
 ```text
+scripts/dividir_datos.py
+  └── data.dividir_manual()        → test 10% + 3 shards iguales, descarta sobrantes
+
 entrenar_nodo.py
-  ├── data.preparar()              → carga CSV, normaliza, divide y elige shard
-  ├── model.crear_modelo()         → crea la red PyTorch
+  ├── data.cargar_shard()          → carga shard, aplica normalización compartida
+  ├── model.crear_modelo()         → crea la red PyTorch configurable
   ├── model.extraer_matrices()     → pesos PyTorch → numpy float64
   ├── nnbridge.conectar()          → C++ abre socket TCP y envía Hello
   ├── nnbridge.enviar_matriz()     → C++ serializa y envía una matriz
   ├── nnbridge.recibir_matriz()    → C++ recibe y devuelve numpy
-  └── model.actualizar_matrices()  → media numpy → pesos PyTorch
+  ├── model.actualizar_matrices()  → media numpy → pesos PyTorch
+  └── model.guardar_matrices_npz() → guarda w0..wN
+
+evaluar.py
+  ├── model.cargar_matrices_npz()  → reconstruye el modelo
+  ├── data.cargar_test()           → test + normalización
+  └── métricas                     → Loss, Accuracy, Precision, Recall, F1
 
 servidor_central
   ├── recibe Hello de cada nodo

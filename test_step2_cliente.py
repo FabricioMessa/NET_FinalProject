@@ -39,11 +39,11 @@ def recibir_matriz(sock):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--host", default="127.0.0.1")
-    p.add_argument("--puerto", type=int, default=5000)
+    p.add_argument("--puerto", type=int, default=5050)
     p.add_argument("--node", type=int, required=True)
     p.add_argument("--nodos", type=int, default=3)
     p.add_argument("--rondas", type=int, default=1)
-    p.add_argument("--capas", type=int, default=3)
+    p.add_argument("--capas", type=int, default=5)
     args = p.parse_args()
 
     with socket.create_connection((args.host, args.puerto), timeout=30) as sock:
