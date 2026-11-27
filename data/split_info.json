@@ -1,0 +1,28 @@
+{
+  "n_original": 10000,
+  "limite": 1000,
+  "n_total": 1000,
+  "n_test": 100,
+  "n_train": 900,
+  "n_usadas": 900,
+  "n_por_nodo": 300,
+  "descartadas": 0,
+  "rondas_por_epoca": 300,
+  "entradas": 8,
+  "label_original": 8,
+  "features": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7
+  ],
+  "seed": 42,
+  "test_frac": 0.1,
+  "nodos": 3,
+  "normalizado": true,
+  "normalizacion": "data/normalizacion.npz"
+}

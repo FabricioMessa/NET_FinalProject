@@ -13,11 +13,3 @@ logs/
 *.aux
 *.out
 *.toc
-
-# artefactos generados por dividir_datos.py / evaluar.py
-data/shards/
-data/test.csv
-data/split_info.json
-data/normalizacion.npz
-resultados/arquitectura.json
-resultados/metricas.json
