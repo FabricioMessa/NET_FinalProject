@@ -28,10 +28,15 @@ class Net(nn.Module):
         return x
 
 
+DTYPE = torch.float64  # misma precision que el protocolo (DTYPE_FLOAT64) y el servidor (double)
+
+
 def crear_modelo(seed=42, entradas=8, ocultas=(777, 333, 100, 50), salidas=1, dispositivo="cpu"):
     torch.manual_seed(seed)
     modelo = Net(entradas=entradas, ocultas=ocultas, salidas=salidas)
-    modelo.to(dispositivo)
+    # float64 de punta a punta: al recibir la matriz de promedios no se truncan
+    # decimales (float32 solo guarda ~7 digitos significativos, float64 ~16).
+    modelo.to(device=dispositivo, dtype=DTYPE)
     return modelo
 
 

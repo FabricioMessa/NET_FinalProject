@@ -7,7 +7,7 @@ import torch
 import torch.nn.functional as F
 
 from data import cargar_normalizacion, cargar_test
-from model import actualizar_matrices, cargar_matrices_npz, crear_modelo
+from model import DTYPE, actualizar_matrices, cargar_matrices_npz, crear_modelo
 
 
 def calcular_metricas(y_true, y_pred):
@@ -43,8 +43,8 @@ def calcular_metricas(y_true, y_pred):
 
 
 def calcular_loss(logits, y_true):
-    logits = torch.as_tensor(logits, dtype=torch.float32).reshape(-1, 1)
-    objetivos = torch.as_tensor(y_true, dtype=torch.float32).reshape(-1, 1)
+    logits = torch.as_tensor(logits, dtype=DTYPE).reshape(-1, 1)
+    objetivos = torch.as_tensor(y_true, dtype=DTYPE).reshape(-1, 1)
     return float(F.binary_cross_entropy_with_logits(logits, objetivos).item())
 
 
@@ -68,7 +68,7 @@ def evaluar_pesos(ruta_pesos, ruta_arquitectura, ruta_test, normalizacion, umbra
                        entradas=arq["entradas"])
     modelo.eval()
     with torch.no_grad():
-        logits = modelo(torch.from_numpy(x).float()).cpu().numpy()
+        logits = modelo(torch.from_numpy(x).to(DTYPE)).cpu().numpy()
     probabilidades = torch.sigmoid(torch.from_numpy(logits)).cpu().numpy()
     predicciones = (probabilidades.ravel() >= umbral).astype(np.int64)
 

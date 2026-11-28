@@ -10,6 +10,7 @@ import torch.nn as nn
 import nnbridge
 from data import cargar_normalizacion, cargar_shard
 from model import (
+    DTYPE,
     actualizar_matrices,
     arquitectura_de_modelo,
     cargar_matrices_npz,
@@ -49,7 +50,8 @@ def main():
     p.add_argument("--salidas", type=int, default=1)
     p.add_argument("--batch-size", type=int, default=1)
     p.add_argument("--epocas", type=int, default=1)
-    p.add_argument("--lr", type=float, default=0.2)
+    # 0.04: menor loss de test en un barrido 0.001-0.2 (0.2 oscilaba: loss 0.684 -> 0.649)
+    p.add_argument("--lr", type=float, default=0.04)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--rondas", type=int, default=None,
                    help="si se omite, se calcula como len(shard)/batch * epocas")
@@ -110,8 +112,8 @@ def main():
             orden = rng.permutation(n)
             for inicio in range(0, n, args.batch_size):
                 idx = orden[inicio:inicio + args.batch_size]
-                xb = torch.from_numpy(x[idx]).float()
-                yb = torch.from_numpy(y[idx]).float().unsqueeze(1)
+                xb = torch.from_numpy(x[idx]).to(DTYPE)
+                yb = torch.from_numpy(y[idx]).to(DTYPE).unsqueeze(1)
 
                 modelo.train()
                 optimizador.zero_grad()

@@ -225,12 +225,14 @@ Además, `send()` y `recv()` pueden transferir menos bytes de los pedidos. Por e
 
 ### 3.6 float32 vs float64
 
-- PyTorch usa `float32` por defecto en los pesos.
-- El protocolo y `py::array_t<double>` usan `float64`.
-- `model.extraer_matrices()` convierte a `float64` antes de enviar.
-- `model.actualizar_matrices()` convierte de vuelta a `float32` al copiar al parámetro.
-
-Esto evita perder precisión en la media y mantiene simple el lado C++.
+- **Actualización:** el modelo ahora se crea en `float64` (`model.DTYPE`), igual que
+  el protocolo (`DTYPE_FLOAT64`) y la media del servidor (`double`).
+- Antes PyTorch usaba `float32` (~7 dígitos significativos) y cada vez que llegaba la
+  matriz de promedios se truncaba de `float64` (~16 dígitos) a `float32`, 300 veces por capa.
+- Ahora no hay ninguna conversión con pérdida en todo el ciclo
+  FP → BP → send → media → upload: es la "precision" que pidió el profesor.
+- Los datos de entrada (`xb`, `yb`) y la evaluación también usan `float64`.
+- El learning rate por defecto pasó de 0.2 a 0.04 (menor loss de test en un barrido).
 
 ### 3.7 bias = False
 

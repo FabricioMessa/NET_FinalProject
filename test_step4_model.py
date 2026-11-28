@@ -5,6 +5,7 @@ import numpy as np
 import torch
 
 from model import (
+    DTYPE,
     actualizar_matrices,
     cargar_matrices_npz,
     crear_modelo,
@@ -18,9 +19,10 @@ SHAPES_DEFAULT = [(777, 8), (333, 777), (100, 333), (50, 100), (1, 50)]
 
 def test_forma_y_forward():
     modelo = crear_modelo(seed=42)
-    x = torch.randn(5, 8)
+    x = torch.randn(5, 8, dtype=DTYPE)
     y = modelo(x)
     assert y.shape == (5, 1), y.shape
+    assert all(p.dtype == torch.float64 for p in modelo.parameters())
     prob = torch.sigmoid(y)
     assert torch.all(prob >= 0) and torch.all(prob <= 1)
     resumen_modelo(modelo)
